@@ -4,6 +4,7 @@ struct CatalogSyncResult: Sendable {
     let artworks: [Artwork]
     let invalidatedIDs: Set<String>
     let warnings: [String]
+    let checkedSources: Bool
 }
 
 /// Museum metadata has a versioned local catalog. SwiftData remains the independent user-state store.
@@ -80,24 +81,25 @@ actor ArtworkRepository {
     /// Only definitive missing/restricted results invalidate cached entries. Offline/transient errors retain them.
     func syncIfNeeded(force: Bool = false) async throws -> CatalogSyncResult {
         _ = try loadCatalog()
-        guard !isSyncing else { return CatalogSyncResult(artworks: catalog ?? [], invalidatedIDs: tombstones, warnings: []) }
+        guard !isSyncing else { return CatalogSyncResult(artworks: catalog ?? [], invalidatedIDs: tombstones, warnings: [], checkedSources: false) }
         isSyncing = true
         defer { isSyncing = false }
         var warnings = pendingWarnings
         pendingWarnings.removeAll()
         let started = now()
+        var checkedSources = false
         for source in sources {
             try Task.checkCancellation()
             var state = sourceStates[source.source.rawValue] ?? SourceSyncState()
             let retryInterval = state.lastSuccess == state.lastAttempt ? syncInterval : min(syncInterval, 900)
             guard force || started.timeIntervalSince(state.lastAttempt ?? .distantPast) >= retryInterval else { continue }
             state.lastAttempt = started
+            checkedSources = true
             var succeeded = false
             do {
-                let discovered = try await source.search(query: "painting", page: state.discoveryPage, pageSize: 16)
-                let allowed = permittedUnique(discovered)
-                catalog = merge(allowed, into: catalog ?? [])
-                state.discoveryPage = discovered.isEmpty ? 1 : state.discoveryPage + 1
+                let discovered = try await source.discoveryPage(state.discoveryPage, pageSize: 16)
+                catalog = merge(discovered.artworks, into: catalog ?? [])
+                state.discoveryPage = discovered.hasMore ? state.discoveryPage + 1 : 1
                 succeeded = true
             } catch is CancellationError { throw CancellationError() }
             catch let error as URLError where error.code == .cancelled { throw error }
@@ -148,7 +150,7 @@ actor ArtworkRepository {
             try saveSnapshot()
         }
         return CatalogSyncResult(artworks: catalog ?? [], invalidatedIDs: tombstones,
-                                 warnings: Array(Set(warnings)).sorted())
+                                 warnings: Array(Set(warnings)).sorted(), checkedSources: checkedSources)
     }
 
     /// A failing museum does not discard a successful page from another source.

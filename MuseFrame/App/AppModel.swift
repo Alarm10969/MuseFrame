@@ -35,6 +35,7 @@ private final class AppStateObservations: @unchecked Sendable {
     var wallpaperError: String?
     var isLoading = false
     var isSyncing = false
+    private(set) var catalogUpdateStatus: String?
     var hasMore = true
     var isSettingWallpaper = false
     var page = 0
@@ -105,7 +106,7 @@ private final class AppStateObservations: @unchecked Sendable {
             }
             observations.values.append((center, token))
             let active = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.reloadSharedState() }
+                Task { @MainActor in self?.reloadSharedState(onAppActivation: true) }
             }
             observations.values.append((NotificationCenter.default, active))
         }
@@ -178,7 +179,7 @@ private final class AppStateObservations: @unchecked Sendable {
             withExtendedLifetime(lease) {}
         }
         PerformanceDiagnostics.mark("catalog-ready", once: true, fields: ["count": String(artworks.count)])
-        currentStore.reloadFromDisk()
+        currentStore.reloadFromDisk(onAppActivation: observesSharedState)
         currentStore.setSaved(artworkID: currentStore.snapshot?.artworkID ?? "", isSaved: currentArtwork.map(isSaved) ?? false)
         rotation.start(candidateProvider: { [weak self] settings in self?.rotationCandidates(settings) ?? [] },
             currentArtworkID: { [weak self] in self?.currentStore.snapshot?.artworkID },
@@ -203,8 +204,8 @@ private final class AppStateObservations: @unchecked Sendable {
         if synchronize { syncTask = Task { [weak self] in await self?.synchronizeCatalog() } }
     }
 
-    func reloadSharedState() {
-        currentStore.reloadFromDisk()
+    func reloadSharedState(onAppActivation: Bool = false) {
+        currentStore.reloadFromDisk(onAppActivation: onAppActivation)
         try? rotation.refreshFromDisk()
         backgroundService.refresh()
     }
@@ -234,6 +235,7 @@ private final class AppStateObservations: @unchecked Sendable {
         guard !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
+        var newIDs = Set<String>()
         do {
             if let address = editorialAddress {
                 do {
@@ -241,15 +243,24 @@ private final class AppStateObservations: @unchecked Sendable {
                     if address == editorialAddress {
                         edition = update
                         editorialStatus = "策展目录版本 " + String(update.revision)
-                        replaceCatalog(try await repository.loadCatalog())
+                        let museumCatalog = try await repository.loadCatalog()
+                        newIDs.formUnion(Set(update.artworks.map(\.id)).subtracting(artworks.map(\.id)))
+                        replaceCatalog(museumCatalog)
                     }
                 } catch { editorialStatus = "策展目录暂时无法更新，已保留上次内容。" }
             } else { edition = nil; editorialStatus = nil }
             let result = try await repository.syncIfNeeded(force: force)
             invalidatedIDs.formUnion(result.invalidatedIDs)
+            newIDs.formUnion(Set(result.artworks.map(\.id)).subtracting(artworks.map(\.id)))
             replaceCatalog(result.artworks)
+            newIDs.formIntersection(artworks.map(\.id))
+            if result.checkedSources || force || !result.warnings.isEmpty {
+                let summary = newIDs.isEmpty ? "本次没有新增作品。" : "本次新增 \(newIDs.count) 幅作品。"
+                catalogUpdateStatus = ([summary] + result.warnings).joined(separator: " ")
+            }
             if !result.warnings.isEmpty { notice = "部分馆藏暂时无法更新，已保留本地作品。" }
         } catch is CancellationError {} catch let error as URLError where error.code == .cancelled {} catch {
+            catalogUpdateStatus = "馆藏更新未完成。\(error.localizedDescription)"
             notice = "画作暂时无法更新，已保留本地内容。"
         }
     }

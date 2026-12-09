@@ -90,4 +90,68 @@ struct ProviderTests {
             #expect(throws: ArtworkSourceError.self) { try MuseumMetadata.numericID(id, source: .met) }
         }
     }
+
+    @Test func metDiscoverySurvivesStaleDetailsAndAnEntireUnavailablePageAcrossRestarts() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MetCatalogFixtureProtocol.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        let source = MetMuseumSource(client: MuseumHTTPClient(session: session))
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let seed = directory.appendingPathComponent("seed.json")
+        try Data("[]".utf8).write(to: seed)
+        func reopen() -> ArtworkRepository {
+            ArtworkRepository(sources: [source], directory: directory, seedURL: seed)
+        }
+        let first = try await reopen().syncIfNeeded(force: true)
+        #expect(first.warnings.isEmpty)
+        #expect(first.artworks.map(\.id) == ["met-1", "met-16"])
+        let emptyPage = try await reopen().syncIfNeeded(force: true)
+        #expect(emptyPage.artworks.map(\.id) == first.artworks.map(\.id))
+        let last = try await reopen().syncIfNeeded(force: true)
+        #expect(last.artworks.map(\.id) == ["met-1", "met-16", "met-33"])
+        #expect(try await reopen().loadCatalog().map(\.id) == last.artworks.map(\.id))
+        do {
+            _ = try await source.search(query: "temporary failure", page: 1, pageSize: 16)
+            Issue.record("A failed request must remain eligible for retry")
+        } catch ArtworkSourceError.httpStatus(403) {}
+    }
+}
+
+private final class MetCatalogFixtureProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        var status = 200
+        let body: [String: Any]
+        switch url.lastPathComponent {
+        case "search":
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let offset = Int(query.first { $0.name == "offset" }?.value ?? "") ?? 0
+            let ids = Array((1...33).dropFirst(offset).prefix(16))
+            body = ["total": 33, "objectIDs": query.contains(URLQueryItem(name: "q", value: "temporary failure")) ? [99] : ids]
+        case "objects":
+            body = ["total": 0, "objectIDs": []]
+        case "1", "16", "33":
+            body = ["objectID": Int(url.lastPathComponent)!, "isPublicDomain": true,
+                    "primaryImage": "https://images.metmuseum.org/original.jpg",
+                    "primaryImageSmall": "https://images.metmuseum.org/preview.jpg"]
+        default:
+            switch url.lastPathComponent {
+            case "3": status = 410
+            case "99": status = 403
+            default: status = 404
+            }
+            body = [:]
+        }
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: body))
+        client?.urlProtocolDidFinishLoading(self)
+    }
 }

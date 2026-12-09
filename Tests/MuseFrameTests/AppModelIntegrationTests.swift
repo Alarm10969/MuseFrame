@@ -335,14 +335,19 @@ extension AppModelIntegrationTests {
         let app = model()
         await app.start(synchronize: false, scheduleRotation: false)
         #expect(!app.artworks.contains { $0.id == "met-99999999" })
+        // The fixture museum serves only Met records. The edition also introduces the Commons work.
+        let newCount = rows.count - app.artworks.count
         await app.synchronizeCatalog(force: true)
         #expect(app.artworks.first?.id == "met-99999999")
+        #expect(app.catalogUpdateStatus == "本次新增 \(newCount) 幅作品。")
         #expect(app.artworks.first(where: { $0.id == guideID })?.guide?.summary30s == "独立发布的新版导览。")
         var invalid = payload
         invalid["history"] = ["schemaVersion": 99]
         try JSONSerialization.data(withJSONObject: invalid).write(to: file, options: .atomic)
         await app.synchronizeCatalog(force: true)
         #expect(app.artworks.first?.id == "met-99999999")
+        #expect(app.catalogUpdateStatus == "本次没有新增作品。")
+        #expect(app.editorialStatus?.contains("暂时无法更新") == true)
         server.terminate()
         server.waitUntilExit()
         let offline = model()

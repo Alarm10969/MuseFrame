@@ -7,19 +7,29 @@ struct MetMuseumSource: ArtworkSourceProtocol {
     init(client: MuseumHTTPClient = .shared) { self.client = client }
 
     func search(query: String, page: Int = 1, pageSize: Int = 24) async throws -> [Artwork] {
+        try await fetchPage(query: query, page: page, pageSize: pageSize).artworks
+    }
+
+    func discoveryPage(_ page: Int, pageSize: Int) async throws -> ArtworkDiscoveryPage {
+        try await fetchPage(query: "painting", page: page, pageSize: pageSize)
+    }
+
+    private func fetchPage(query: String, page: Int, pageSize: Int) async throws -> ArtworkDiscoveryPage {
         let size = max(1, min(pageSize, 80))
+        let offset = max(0, page - 1) * size
         var components = URLComponents(string: "https://collectionapi.metmuseum.org/public/collection/v1.1/search")!
         components.queryItems = [
             URLQueryItem(name: "q", value: query.isEmpty ? "painting" : query),
             URLQueryItem(name: "hasImages", value: "true"),
             URLQueryItem(name: "departmentId", value: "11"),
-            URLQueryItem(name: "offset", value: String(max(0, page - 1) * size)),
+            URLQueryItem(name: "offset", value: String(offset)),
             URLQueryItem(name: "limit", value: String(size))
         ]
         let response = try JSONDecoder().decode(MetSearchResponse.self, from: await client.data(from: components.url!))
         var result: [Artwork] = []
         // Limit detail traffic and preserve the museum's result order.
-        for id in response.objectIDs ?? [] {
+        let ids = response.objectIDs ?? []
+        for id in ids {
             try Task.checkCancellation()
             do {
                 let artwork = try await fetchArtwork(id: String(id))
@@ -32,9 +42,12 @@ struct MetMuseumSource: ArtworkSourceProtocol {
                 continue
             } catch ArtworkSourceError.unavailableImage {
                 continue
+            } catch ArtworkSourceError.httpStatus(let status) where status == 404 || status == 410 {
+                // Search results can still reference an object whose detail was removed.
+                continue
             }
         }
-        return result
+        return ArtworkDiscoveryPage(artworks: result, hasMore: !ids.isEmpty && offset + ids.count < response.total)
     }
 
     func updatedArtworkIDs(since: Date, offset: Int, limit: Int) async throws -> ArtworkIDPage? {

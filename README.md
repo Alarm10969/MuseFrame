@@ -1,6 +1,6 @@
 # MuseFrame
 
-在 Mac 上浏览开放馆藏的绘画，把喜欢的作品设为桌面。MuseFrame 使用 SwiftUI、AppKit、SwiftData 和 WidgetKit，支持 macOS 26 及以上版本。当前版本为 **0.5.0 (10)**。
+在 Mac 上浏览开放馆藏的绘画，把喜欢的作品设为桌面。MuseFrame 使用 SwiftUI、AppKit、SwiftData 和 WidgetKit，支持 macOS 26 及以上版本。当前版本为 **0.5.2 (12)**。
 
 - **画廊**支持中英文搜索、艺术家与流派筛选，并根据显示器尺寸推荐适合作为壁纸的作品。默认在线搜索大都会艺术博物馆，另收录经核对的 Wikimedia Commons 作品。
 - **桌面**支持填满、完整显示和居中裁切。浏览时图片只进入内存，收藏保存作品资料，实际设为桌面的画作会保存在本机。
@@ -11,10 +11,10 @@
 需要 macOS 26 或更高版本以及提供 Swift 6.2 或更高版本的 Xcode 工具链。首次使用 Xcode 时先完成系统提示的组件安装。下载此仓库的源码，在解压后的目录打开终端，运行：
 
 ```sh
-./scripts/build-app.sh --launch
+./scripts/build-app.sh --release --launch
 ```
 
-脚本在你自己的 Mac 上编译并打开应用。下次可以直接在这个目录中打开 `.build/MuseFrame.app`。这个构建适合浏览、收藏和手动设置桌面。
+脚本在你自己的 Mac 上编译应用，用本机临时签名（ad-hoc）签署后打开。此流程无需登录 Apple 开发者账号，也无需每七天续签。以后可在项目目录运行 `open .build/MuseFrame.app` 再次打开。这个构建适合浏览、收藏和手动设置桌面。
 
 桌面小组件和退出主程序后的自动轮换依赖系统注册及共享容器。要开发或验证这两项功能，请在 Xcode 打开 `MuseFrame.xcodeproj`，为 App、Widget 和 Helper 选择自己的开发团队，并配置该团队拥有的 Bundle ID 与 App Group。为其他团队修改标识时，需要同步调整三个 target 的签名设置、Info.plist、entitlements、共享容器标识以及 Helper 的 LaunchAgent 注册标识。完整功能需在签名安装后由系统授权。
 

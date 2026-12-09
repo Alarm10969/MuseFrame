@@ -7,6 +7,48 @@ import UniformTypeIdentifiers
 
 @Suite("Widget shared artwork")
 struct WidgetSharedDataTests {
+    @Test @MainActor func foregroundRecoversExternalArtworkOnColdAndWarmLaunchOncePerSnapshot() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        func saveExternalWork(_ id: String, at date: Date) throws {
+            let work = CurrentArtworkSnapshot(artworkID: id, title: id, artist: "Artist", dateDisplay: nil,
+                summary30s: nil, thumbnailURL: nil, updatedAt: date)
+            try CurrentArtworkStorage.save(work, directory: directory)
+        }
+        let firstDate = Date(timeIntervalSinceReferenceDate: 1_000)
+        try saveExternalWork("met-1", at: firstDate)
+        var hints: [String?] = []
+        let app = CurrentArtworkStore(directory: directory, reloadTimelines: {
+            hints.append(CurrentArtworkStorage.load(directory: directory)?.artworkID)
+        }, widgetReloadInterval: 0)
+        app.reloadFromDisk(onAppActivation: true)
+        app.reloadFromDisk(onAppActivation: true)
+        try saveExternalWork("met-2", at: firstDate.addingTimeInterval(60))
+        app.reloadFromDisk()
+        #expect(app.snapshot?.artworkID == "met-2")
+        #expect(hints == ["met-1"])
+        app.reloadFromDisk(onAppActivation: true)
+        app.reloadFromDisk(onAppActivation: true)
+        #expect(hints == ["met-1", "met-2"])
+        app.setSaved(artworkID: "met-2", isSaved: true)
+        app.reloadFromDisk(onAppActivation: true)
+        #expect(hints == ["met-1", "met-2", "met-2"])
+    }
+
+    @Test @MainActor func foregroundDoesNotHintForMissingOrUnreadableSharedArtwork() throws {
+        let directory = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        var hints = 0
+        let app = CurrentArtworkStore(directory: directory, reloadTimelines: { hints += 1 }, widgetReloadInterval: 0)
+        app.reloadFromDisk(onAppActivation: true)
+        let work = GalleryFilterTests().artwork()
+        app.update(work)
+        try Data("invalid".utf8).write(to: directory.appendingPathComponent("current-artwork.json"))
+        app.reloadFromDisk(onAppActivation: true)
+        #expect(app.storageError != nil)
+        #expect(hints == 1)
+    }
+
     @Test @MainActor func deferredCommitDoesNotHintUntilExplicitlyReleasedAndOnlyOnce() throws {
         let directory = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: directory) }

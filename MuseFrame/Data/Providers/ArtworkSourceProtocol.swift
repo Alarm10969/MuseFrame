@@ -3,10 +3,16 @@ import Foundation
 protocol ArtworkSourceProtocol: Sendable {
     var source: ArtworkSource { get }
     func search(query: String, page: Int, pageSize: Int) async throws -> [Artwork]
+    func discoveryPage(_ page: Int, pageSize: Int) async throws -> ArtworkDiscoveryPage
     func fetchArtwork(id: String) async throws -> Artwork
     func fetchImageCandidates(for artwork: Artwork) async throws -> [URL]
     func licensePolicy(for artwork: Artwork) -> Bool
     func updatedArtworkIDs(since: Date, offset: Int, limit: Int) async throws -> ArtworkIDPage?
+}
+
+struct ArtworkDiscoveryPage: Sendable {
+    let artworks: [Artwork]
+    let hasMore: Bool
 }
 
 struct ArtworkIDPage: Sendable {
@@ -15,6 +21,11 @@ struct ArtworkIDPage: Sendable {
 }
 
 extension ArtworkSourceProtocol {
+    func discoveryPage(_ page: Int, pageSize: Int) async throws -> ArtworkDiscoveryPage {
+        let artworks = try await search(query: "painting", page: page, pageSize: pageSize)
+        return ArtworkDiscoveryPage(artworks: artworks, hasMore: !artworks.isEmpty)
+    }
+
     /// Sources without a changes feed still receive bounded metadata revalidation.
     func updatedArtworkIDs(since: Date, offset: Int, limit: Int) async throws -> ArtworkIDPage? { nil }
 }

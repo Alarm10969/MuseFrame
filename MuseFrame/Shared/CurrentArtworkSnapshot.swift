@@ -245,6 +245,7 @@ final class CurrentArtworkStore {
     @ObservationIgnored private let reloadCoalescer: WidgetReloadCoalescer
     @ObservationIgnored private let now: @MainActor () -> Date
     @ObservationIgnored private var hasDeferredWidgetReload = false
+    @ObservationIgnored private var lastHintedSnapshot: CurrentArtworkSnapshot?
 
     init(directory: URL? = nil, reloadTimelines: @escaping @MainActor () -> Void = {
         WidgetCenter.shared.reloadTimelines(ofKind: CurrentArtworkStorage.widgetKind)
@@ -276,26 +277,32 @@ final class CurrentArtworkStore {
             let result = try CurrentArtworkStorage.updateSaved(artworkID: artworkID, isSaved: isSaved, directory: storageDirectory)
             snapshot = result.snapshot
             storageError = nil
-            if result.changed { reloadCoalescer.request() }
+            if result.changed { requestWidgetReload() }
         } catch {
             if let latest = CurrentArtworkStorage.load(directory: storageDirectory) { snapshot = latest }
             storageError = error.localizedDescription
         }
     }
 
-    /// External writers invalidate this process's observation cache, without another widget request.
-    func reloadFromDisk() {
+    /// Only the foreground app provides a catch-up hint. Background observers just read.
+    func reloadFromDisk(onAppActivation: Bool = false) {
         do {
             let latest = try CurrentArtworkStorage.read(directory: storageDirectory)
             if snapshot != latest { snapshot = latest }
             storageError = nil
+            if onAppActivation, let latest, latest != lastHintedSnapshot, !hasDeferredWidgetReload {
+                requestWidgetReload()
+            }
         } catch { storageError = error.localizedDescription }
     }
 
     func flushWidgetReload() { reloadCoalescer.flush() }
 
     /// An explicit GUI settings change may invalidate the Widget's schedule without a DTO write.
-    func requestWidgetReload() { reloadCoalescer.request() }
+    func requestWidgetReload() {
+        lastHintedSnapshot = snapshot
+        reloadCoalescer.request()
+    }
 
     /// The helper calls this only after its successful artwork and rotation-state commits.
     /// Flushing or repeatedly checking due work cannot release an unconfirmed request.

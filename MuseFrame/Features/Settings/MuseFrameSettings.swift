@@ -105,7 +105,19 @@ struct MuseFrameSettings: View {
                 LabeledContent("图片来源", value: "The Met / Wikimedia Commons")
                 TextField("策展目录地址（可选）", text: $feedAddress, prompt: Text("https://…/edition.json"))
                 if let status = model.editorialStatus { Text(status).font(.caption).foregroundStyle(.secondary) }
-                Button("更新馆藏目录") { Task { await model.synchronizeCatalog(force: true) } }.disabled(model.isSyncing)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        Button("更新馆藏目录") { Task { await model.synchronizeCatalog(force: true) } }
+                            .disabled(model.isSyncing)
+                        if model.isSyncing {
+                            ProgressView().controlSize(.small).accessibilityHidden(true)
+                            Text("正在更新馆藏…").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if !model.isSyncing, let status = model.catalogUpdateStatus {
+                        Text(status).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 Button("清理下载的图片缓存") {
                     Task {
                         do { try await ImageCache.shared.clear(); cacheStatus = "图片缓存已清理" }
